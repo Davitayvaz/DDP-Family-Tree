@@ -30,6 +30,9 @@
   button.danger:hover{ background:var(--berry); border-color:var(--berry); color:#fff; }
   button.danger-mini{ background:var(--berry); color:#fff; border-color:var(--berry); padding:6px 10px; font-size:12px; }
   button.danger-mini:hover{ background:#5f2e2e; }
+  button:disabled{ opacity:.4; cursor:default; transform:none; }
+  button:disabled:hover{ background:var(--paper-light); transform:none; }
+  button.danger:disabled:hover{ background:transparent; color:var(--paper-light); }
   .file-btn{ position:relative; overflow:hidden; display:inline-block; }
   /* visually-hidden file input trick so iOS Safari's picker still works */
   .file-btn input[type=file]{ position:absolute; inset:0; opacity:0; cursor:pointer; }
@@ -42,6 +45,7 @@
   .empty-hint{ position:absolute; top:40px; left:40px; font-family:'Fraunces',serif; font-style:italic; color:var(--ink-soft); font-size:16px; pointer-events:none; }
   svg#edgesLayer{ position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
   .edge-line{ stroke:var(--pine); stroke-width:2.5; fill:none; }
+  .edge-line.edge-dotted{ stroke-width:3.2; stroke-linecap:round; stroke-dasharray:0.5 8; }
   .edge-hit{ stroke:transparent; stroke-width:16; fill:none; pointer-events:stroke; cursor:pointer; }
   .edge-temp{ stroke:var(--pine); stroke-width:2; stroke-dasharray:5 5; fill:none; }
   g.selected .edge-line{ stroke:var(--berry); stroke-width:3; }
@@ -123,6 +127,10 @@
   <h1 class="brand">🌳 Family Tree</h1>
   <div class="toolbar-actions">
     <button id="btnHelp" title="How to use this">📖 Help</button>
+    <div class="zoom-controls">
+      <button id="btnUndo" title="Undo (Ctrl+Z)">↶</button>
+      <button id="btnRedo" title="Redo (Ctrl+Shift+Z)">↷</button>
+    </div>
     <button id="btnAdd">+ Add person</button>
     <div class="zoom-controls">
       <button id="btnZoomOut" title="Zoom out">－</button>
@@ -163,8 +171,9 @@
       <li><strong>Edit name or note:</strong> double-click the text.</li>
       <li><strong>Card options:</strong> hover a card and click the ⋮ button for photo, background color, outline, black &amp; white (for someone who's passed), and see-through.</li>
       <li><strong>Select several people:</strong> Ctrl-click (⌘-click on Mac) cards one by one, or shift-drag anywhere to draw a selection box around them. Drag any selected card to move the group together, drag a corner handle to resize the whole group proportionally, or use "Delete selected" / Delete key. Copy with Ctrl+C (⌘+C) and paste with Ctrl+V (⌘+V).</li>
-      <li><strong>Style a connection line:</strong> click it for Curvy / Straight / Zigzag / 90° options, or to delete it.</li>
+      <li><strong>Style a connection line:</strong> click it for Curvy / Straight / Zigzag / Dotted / 90° options, or to delete it.</li>
       <li><strong>Label a connection:</strong> double-click the line (e.g. "married", "divorced").</li>
+      <li><strong>Undo / redo:</strong> the ↶ ↷ buttons, or Ctrl+Z (⌘+Z) and Ctrl+Shift+Z (⌘+Shift+Z).</li>
       <li><strong>Zoom:</strong> use the +/− buttons, or hold Ctrl (⌘ on Mac) and scroll.</li>
       <li><strong>Move around the tree:</strong> drag empty space on the paper.</li>
       <li><strong>Canvas background:</strong> pick a color, or upload a background image.</li>
@@ -211,7 +220,65 @@
     }catch(e){ console.warn('Could not load saved tree', e); }
     normalizeState();
   }
-  function saveState(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  // ---------- undo / redo (snapshots of state, zoom excluded) ----------
+  const HISTORY_LIMIT = 100;
+  const undoStack = [], redoStack = [];
+  let lastSnap = null;
+  function snapState(){
+    const copy = Object.assign({}, state);
+    delete copy.zoom;
+    return JSON.stringify(copy);
+  }
+  function updateUndoButtons(){
+    btnUndo.disabled = undoStack.length === 0;
+    btnRedo.disabled = redoStack.length === 0;
+  }
+  function recordHistory(){
+    const cur = snapState();
+    if(lastSnap === null){ lastSnap = cur; return; }
+    if(cur === lastSnap) return;
+    undoStack.push(lastSnap);
+    if(undoStack.length > HISTORY_LIMIT) undoStack.shift();
+    redoStack.length = 0;
+    lastSnap = cur;
+    updateUndoButtons();
+  }
+  function resetHistory(){
+    undoStack.length = 0;
+    redoStack.length = 0;
+    lastSnap = snapState();
+    updateUndoButtons();
+  }
+  function restoreSnapshot(snap){
+    state = JSON.parse(snap);
+    if(typeof state.nextId !== 'number') state.nextId = state.nodes.length + state.edges.length + 1;
+    state.zoom = zoom;
+    normalizeState();
+    selectedIds.clear();
+    selectedEdgeId = null;
+    openMenuNodeId = null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    applyBackground();
+    buildCanvasColorPopover();
+    render();
+    updateUndoButtons();
+  }
+  function undo(){
+    if(!undoStack.length) return;
+    redoStack.push(lastSnap);
+    lastSnap = undoStack.pop();
+    restoreSnapshot(lastSnap);
+  }
+  function redo(){
+    if(!redoStack.length) return;
+    undoStack.push(lastSnap);
+    lastSnap = redoStack.pop();
+    restoreSnapshot(lastSnap);
+  }
+  function saveState(opts){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if(!opts || !opts.noHistory) recordHistory();
+  }
 
   // ---------- DOM refs ----------
   const viewport = document.getElementById('viewport');
@@ -219,6 +286,8 @@
   const edgesSvg = document.getElementById('edgesLayer');
   const emptyHint = document.getElementById('emptyHint');
   const btnAdd = document.getElementById('btnAdd');
+  const btnUndo = document.getElementById('btnUndo');
+  const btnRedo = document.getElementById('btnRedo');
   const btnSave = document.getElementById('btnSave');
   const btnPrint = document.getElementById('btnPrint');
   const btnClear = document.getElementById('btnClear');
@@ -237,6 +306,10 @@
   const btnZoomReset = document.getElementById('btnZoomReset');
   const zoomLabel = document.getElementById('zoomLabel');
   let pendingImageNodeId = null;
+
+  // ---------- undo / redo buttons ----------
+  btnUndo.addEventListener('click', undo);
+  btnRedo.addEventListener('click', redo);
 
   // ---------- help modal ----------
   btnHelp.addEventListener('click', () => helpOverlay.classList.add('open'));
@@ -418,6 +491,16 @@
   document.addEventListener('keydown', e => {
     if(document.activeElement && document.activeElement.isContentEditable) return;
     const mod = e.ctrlKey || e.metaKey;
+    if(mod && e.key.toLowerCase() === 'z'){
+      e.preventDefault();
+      if(e.shiftKey) redo(); else undo();
+      return;
+    }
+    if(mod && e.key.toLowerCase() === 'y'){
+      e.preventDefault();
+      redo();
+      return;
+    }
     if(mod && e.key.toLowerCase() === 'c' && selectedIds.size){
       e.preventDefault();
       copySelected();
@@ -881,6 +964,7 @@
         }
         return d + ` L ${p2.x} ${p2.y}`;
       }
+      case 'dotted': // same curve as 'curve'; the dotted stroke comes from CSS
       case 'curve':
       default: {
         const midY = (p0.y + p2.y) / 2;
@@ -893,6 +977,7 @@
     { key: 'curve', label: 'Curvy' },
     { key: 'straight', label: 'Straight' },
     { key: 'zigzag', label: 'Zigzag' },
+    { key: 'dotted', label: 'Dotted' },
     { key: 'square', label: '90°' }
   ];
   function toggleSelectEdge(id){
@@ -909,7 +994,7 @@
     const isSelected = edge.id === selectedEdgeId;
     if(isSelected) g.classList.add('selected');
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    line.setAttribute('d', d); line.setAttribute('class', 'edge-line');
+    line.setAttribute('d', d); line.setAttribute('class', 'edge-line' + (edge.style === 'dotted' ? ' edge-dotted' : ''));
     const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     hit.setAttribute('d', d); hit.setAttribute('class', 'edge-hit');
     g.appendChild(line); g.appendChild(hit);
@@ -920,8 +1005,16 @@
     if(edge.label || isSelected) drawEdgeLabel(edge, mid);
     if(isSelected) drawEdgeToolbar(edge, mid);
   }
+  let labelMeasureCtx = null;
+  function edgeLabelWidth(text){
+    // shrink the pill to its text so a label fits in a narrow gap between cards
+    if(!labelMeasureCtx) labelMeasureCtx = document.createElement('canvas').getContext('2d');
+    labelMeasureCtx.font = '600 11.5px Fraunces, Georgia, serif';
+    const tw = Math.ceil(labelMeasureCtx.measureText(text).width);
+    return Math.min(150, Math.max(56, tw + 26)); // padding + border + slack
+  }
   function drawEdgeLabel(edge, mid){
-    const w = 150, h = 30;
+    const w = edgeLabelWidth(edge.label || 'married / divorced / etc'), h = 30;
     const fo = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
     fo.setAttribute('x', mid.x - w / 2);
     fo.setAttribute('y', mid.y - h / 2);
@@ -1074,6 +1167,7 @@
           normalizeState();
           selectedIds.clear();
           saveState(); applyBackground(); buildCanvasColorPopover(); initZoom(); render();
+          resetHistory();
         } else {
           alert('That file does not look like a family tree export.');
         }
@@ -1083,7 +1177,7 @@
     fileInput.value = '';
   });
   btnClear.addEventListener('click', () => {
-    if(confirm('Clear the entire tree? This cannot be undone unless you saved a file first.')){
+    if(confirm('Clear the entire tree? You can bring it back with Undo (Ctrl+Z).')){
       state = { nodes: [], edges: [], nextId: 1, background: null, canvasColor: null, zoom: 1 };
       selectedIds.clear();
       saveState(); applyBackground(); buildCanvasColorPopover(); initZoom(); render();
@@ -1117,6 +1211,7 @@
   buildCanvasColorPopover();
   initZoom();
   render();
+  resetHistory();
 </script>
 </body>
 </html>
