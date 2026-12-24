@@ -36,7 +36,8 @@
   .zoom-controls{ display:flex; align-items:center; gap:2px; background:rgba(255,255,255,.08); border-radius:6px; padding:2px; }
   .zoom-controls button{ padding:6px 10px; }
   .zoom-label{ font-size:12.5px; font-weight:600; min-width:44px; text-align:center; color:var(--paper-light); }
-  .viewport{ height:calc(100vh - 62px); overflow:auto; background-image: radial-gradient(circle, var(--border) 1px, transparent 1px); background-size:22px 22px; }
+  .viewport{ height:calc(100vh - 62px); overflow:auto; background-image: radial-gradient(circle, var(--border) 1px, transparent 1px); background-size:22px 22px; cursor:grab; }
+  .viewport.panning{ cursor:grabbing; user-select:none; }
   .canvas{ position:relative; width:3000px; height:2000px; transform-origin:0 0; }
   .empty-hint{ position:absolute; top:40px; left:40px; font-family:'Fraunces',serif; font-style:italic; color:var(--ink-soft); font-size:16px; pointer-events:none; }
   svg#edgesLayer{ position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
@@ -165,6 +166,7 @@
       <li><strong>Style a connection line:</strong> click it for Curvy / Straight / Zigzag / 90° options, or to delete it.</li>
       <li><strong>Label a connection:</strong> double-click the line (e.g. "married", "divorced").</li>
       <li><strong>Zoom:</strong> use the +/− buttons, or hold Ctrl (⌘ on Mac) and scroll.</li>
+      <li><strong>Move around the tree:</strong> drag empty space on the paper.</li>
       <li><strong>Canvas background:</strong> pick a color, or upload a background image.</li>
       <li><strong>Save your work:</strong> "Save file" downloads a .json you can reload later with "Load file". The tree also autosaves in this browser.</li>
       <li><strong>Print:</strong> "Print" auto-crops to your tree, switches to landscape, and uses whatever zoom level you were last on.</li>
@@ -813,6 +815,32 @@
     } else if(selectedIds.size){
       clearSelection();
     }
+  });
+
+  // ---------- panning (drag empty paper) ----------
+  viewport.addEventListener('mousedown', e => {
+    if(e.button !== 0 || e.shiftKey) return; // shift-drag draws a selection box
+    if(e.target.closest('.node') || e.target.closest('svg')) return;
+    const startX = e.clientX, startY = e.clientY;
+    const startLeft = viewport.scrollLeft, startTop = viewport.scrollTop;
+    let moved = false;
+    function onMove(ev){
+      const dx = ev.clientX - startX, dy = ev.clientY - startY;
+      if(!moved){
+        if(Math.abs(dx) + Math.abs(dy) < 3) return; // a click, not a drag
+        moved = true;
+        viewport.classList.add('panning');
+      }
+      viewport.scrollLeft = startLeft - dx;
+      viewport.scrollTop = startTop - dy;
+    }
+    function onUp(){
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      viewport.classList.remove('panning');
+    }
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
   });
 
   // ---------- edges ----------
